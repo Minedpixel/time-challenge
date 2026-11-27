@@ -23,9 +23,9 @@
             <!-- 오른쪽: 기록과 다시하기 -->
             <div class="right-buttons">
 
-                <button id="historyBtn" class="history-btn">
-                    기록
-                </button>
+                <button id="leaderboardBtn" class="history-btn">랭킹</button>
+                <button id="historyBtn" class="history-btn">기록</button>
+                <button id="keySettingsBtn" class="history-btn">키 설정</button>
 
                 <button id="resetBtn" class="reset-btn">
                     ↻ 다시하기
@@ -239,13 +239,50 @@
 
             </div>
 
-            <p class="history-shortcut">
-                R 키를 눌러 기록을 확인할 수 있습니다.
-            </p>
+            <p class="history-shortcut">기록 단축키: H</p>
 
         </div>
     </div>
 
+
+    <!-- 온라인 랭킹 팝업 -->
+    <div id="leaderboardModal" class="modal" hidden>
+        <div class="modal-content leaderboard-content">
+            <div class="modal-header"><h2>온라인 랭킹</h2><button id="closeLeaderboardBtn" class="close-btn">✕</button></div>
+            <div class="account-row">
+                <span id="accountStatus">로그인하지 않았습니다.</span>
+                <button id="loginBtn" class="small-action">Google 로그인</button>
+                <button id="logoutBtn" class="small-action" hidden>로그아웃</button>
+            </div>
+            <div id="nicknameArea" class="nickname-area" hidden>
+                <input id="nicknameInput" maxlength="12" placeholder="닉네임 (최대 12자)">
+                <button id="saveNicknameBtn" class="small-action">닉네임 저장</button>
+            </div>
+            <p class="leaderboard-note">로그인 후 플레이하면 점수가 등록됩니다. 각 기간에 달성한 개인 최고 점수로 순위를 정합니다.</p>
+            <div class="leaderboard-tabs">
+                <button data-period="all" class="active">역대</button><button data-period="month">월간</button><button data-period="week">주간</button><button data-period="day">일간</button>
+            </div>
+            <p id="leaderboardPeriodLabel" class="leaderboard-period"></p>
+            <div class="history-table-wrap"><table class="history-table leaderboard-table"><thead><tr><th>순위</th><th>닉네임</th><th>최고 점수</th><th>오차</th></tr></thead><tbody id="leaderboardList"><tr><td colspan="4">랭킹을 불러오는 중...</td></tr></tbody></table></div>
+            <button id="refreshLeaderboardBtn" class="small-action refresh-button">새로고침</button>
+        </div>
+    </div>
+
+    <!-- 키 설정 팝업 -->
+    <div id="keySettingsModal" class="modal" hidden>
+        <div class="modal-content key-settings-content">
+            <div class="modal-header"><h2>키 설정</h2><button id="closeKeySettingsBtn" class="close-btn">✕</button></div>
+            <p class="leaderboard-note">변경할 기능을 선택한 뒤 원하는 키를 누르세요. 같은 키를 여러 기능에 지정할 수 없습니다.</p>
+            <div class="key-setting-row"><span>멈추기</span><button data-key-action="stop" class="key-capture-btn" id="stopKeyDisplay">Space</button></div>
+            <div class="key-setting-row"><span>랭킹</span><button data-key-action="ranking" class="key-capture-btn" id="rankingKeyDisplay">R</button></div>
+            <div class="key-setting-row"><span>최근 기록</span><button data-key-action="history" class="key-capture-btn" id="historyKeyDisplay">H</button></div>
+            <div class="key-setting-row"><span>키 설정</span><button data-key-action="settings" class="key-capture-btn" id="settingsKeyDisplay">I</button></div>
+            <div class="key-setting-row"><span>등급표</span><button data-key-action="grade" class="key-capture-btn" id="gradeKeyDisplay">T</button></div>
+            <label class="all-mode-label"><input type="checkbox" id="allStopMode"> ALL 모드: 다른 기능에 지정되지 않은 아무 키나 누르면 멈추기</label>
+            <button id="resetKeysBtn" class="small-action refresh-button">기본 키로 초기화</button>
+            <p id="keySettingsMessage" class="leaderboard-note">기본 키: Space / R / H / I / T</p>
+        </div>
+    </div>
 
     <!-- PERFECT 축하 화면 -->
     <div id="celebration" hidden>
@@ -261,7 +298,7 @@
 
 
     <!-- JavaScript 연결 -->
-    <script src="script.js"></script>
+    <script type="module" src="script.js"></script>
 
 </body>
 </html>

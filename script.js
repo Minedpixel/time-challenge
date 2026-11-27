@@ -1,3 +1,23 @@
+// Firebase SDK (로그인 및 온라인 랭킹)
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+import { getFirestore, doc, getDoc, setDoc, addDoc, collection, getDocs, query, orderBy, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+
+const firebaseConfig = {
+    apiKey: "AIzaSyBDajvRbYdehGygngZI_VuzHnNhYzn7pcc",
+    authDomain: "time-challenge-2bc9a.firebaseapp.com",
+    projectId: "time-challenge-2bc9a",
+    storageBucket: "time-challenge-2bc9a.firebasestorage.app",
+    messagingSenderId: "185078260697",
+    appId: "1:185078260697:web:4da91bb5edd2de09a7afc8",
+    measurementId: "G-1ZDGPTL66Z"
+};
+
+const firebaseApp = initializeApp(firebaseConfig);
+const auth = getAuth(firebaseApp);
+const db = getFirestore(firebaseApp);
+const googleProvider = new GoogleAuthProvider();
+
 
 // ========================================
 // 1. HTML 요소 가져오기
@@ -18,6 +38,24 @@ const historyBtn = document.getElementById("historyBtn");
 const historyModal = document.getElementById("historyModal");
 const closeHistoryBtn = document.getElementById("closeHistoryBtn");
 const historyList = document.getElementById("historyList");
+
+// 키 설정 팝업 요소
+const leaderboardBtn = document.getElementById("leaderboardBtn");
+const leaderboardModal = document.getElementById("leaderboardModal");
+const keySettingsBtn = document.getElementById("keySettingsBtn");
+const keySettingsModal = document.getElementById("keySettingsModal");
+const closeKeySettingsBtn = document.getElementById("closeKeySettingsBtn");
+const keySettingsMessage = document.getElementById("keySettingsMessage");
+const allStopMode = document.getElementById("allStopMode");
+const resetKeysBtn = document.getElementById("resetKeysBtn");
+
+const keyDisplayButtons = {
+    stop: document.getElementById("stopKeyDisplay"),
+    ranking: document.getElementById("rankingKeyDisplay"),
+    history: document.getElementById("historyKeyDisplay"),
+    settings: document.getElementById("settingsKeyDisplay"),
+    grade: document.getElementById("gradeKeyDisplay")
+};
 
 const message = document.getElementById("message");
 
@@ -46,6 +84,27 @@ let audioContext = null;
 let celebrationCanClose = false;
 let celebrationTimeout = null;
 
+
+// 최근 기록은 온라인 랭킹(Firestore)과 분리해 브라우저 localStorage에 저장합니다.
+// 로그인 사용자는 Firebase UID별로, 비로그인 사용자는 게스트 기록으로 분리합니다.
+function getHistoryStorageKey() {
+    return auth.currentUser
+        ? `timeChallengeRecords_${auth.currentUser.uid}`
+        : "timeChallengeRecords_guest";
+}
+
+// 이전 버전의 공용 기록은 게스트 기록으로 한 번만 이전합니다.
+function migrateOldHistoryOnce() {
+    if (localStorage.getItem("timeChallengeHistoryMigrated")) return;
+
+    const oldRecords = localStorage.getItem("timeChallengeRecords");
+    if (oldRecords && !localStorage.getItem("timeChallengeRecords_guest")) {
+        localStorage.setItem("timeChallengeRecords_guest", oldRecords);
+    }
+    localStorage.setItem("timeChallengeHistoryMigrated", "true");
+}
+
+migrateOldHistoryOnce();
 
 // 최근 기록 불러오기
 let gameRecords = loadRecords();
@@ -97,7 +156,7 @@ function formatTime(ms) {
 function loadRecords() {
 
     try {
-        const savedRecords = localStorage.getItem("timeChallengeRecords");
+        const savedRecords = localStorage.getItem(getHistoryStorageKey());
 
         if (!savedRecords) {
             return [];
@@ -133,7 +192,7 @@ function saveRecord(record) {
     try {
 
         localStorage.setItem(
-            "timeChallengeRecords",
+            getHistoryStorageKey(),
             JSON.stringify(gameRecords)
         );
 
@@ -196,6 +255,281 @@ function renderHistory() {
 
 
 // ========================================
+// 5-1. 온라인 랭킹 점수 등록
+// ========================================
+
+// 온라인 랭킹용 데이터만 Firestore에 저장합니다.
+// 개인 최근 기록 화면은 Firestore 데이터를 읽지 않습니다.
+async function submitOnlineScore(score, errorMs) {
+    const user = auth.currentUser;
+    if (!user) return;
+
+    try {
+        const profileSnapshot = await getDoc(doc(db, "users", user.uid));
+        const nickname = profileSnapshot.exists()
+            ? profileSnapshot.data().nickname
+            : (user.displayName || "사용자").slice(0, 12);
+
+        await addDoc(collection(db, "scores"), {
+            uid: user.uid,
+            nickname,
+            score: Math.max(0, Math.min(1000, Math.round(score))),
+            errorMs: Math.max(0, Math.min(3600000, Math.round(errorMs))),
+            achievedAt: serverTimestamp()
+        });
+    } catch (error) {
+        console.error("온라인 랭킹 등록 실패:", error);
+        // 온라인 등록 실패가 게임 결과나 개인 기록에 영향을 주지 않습니다.
+    }
+}
+
+// 로그인 계정이 바뀌면 개인 기록과 계정별 키 설정을 불러옵니다.
+onAuthStateChanged(auth, async (user) => {
+    gameRecords = loadRecords();
+    if (!historyModal.hidden) renderHistory();
+    await loadKeySettingsForUser(user);
+});
+
+
+// ========================================
+// 5-2. 키 설정 관리
+// ========================================
+
+const DEFAULT_KEYS = {
+    stop: "Space",
+    ranking: "KeyR",
+    history: "KeyH",
+    settings: "KeyI",
+    grade: "KeyT"
+};
+
+const KEY_STORAGE_NAME = "timeChallengeKeySettings";
+let keyBindings = loadKeySettings();
+let allStopEnabled = localStorage.getItem("timeChallengeAllStop") === "true";
+let waitingForKeyAction = null;
+
+function validateKeySettings(saved) {
+    if (!saved || typeof saved !== "object") return { ...DEFAULT_KEYS };
+
+    const result = { ...DEFAULT_KEYS };
+    for (const action of Object.keys(DEFAULT_KEYS)) {
+        if (typeof saved[action] === "string" && saved[action]) {
+            result[action] = saved[action];
+        }
+    }
+
+    // 설정값에 중복 키가 들어 있으면 기본값으로 복구합니다.
+    const values = Object.values(result);
+    return new Set(values).size === values.length ? result : { ...DEFAULT_KEYS };
+}
+
+function loadKeySettings() {
+    try {
+        return validateKeySettings(JSON.parse(localStorage.getItem(KEY_STORAGE_NAME)));
+    } catch {
+        return { ...DEFAULT_KEYS };
+    }
+}
+
+// 게스트는 현재 브라우저에 저장하고, 로그인 사용자는 Firebase 계정에도 저장합니다.
+// 따라서 로그인한 사용자는 다른 기기에서도 같은 키 설정을 불러올 수 있습니다.
+async function loadKeySettingsForUser(user) {
+    if (!user) {
+        keyBindings = loadKeySettings();
+        allStopEnabled = localStorage.getItem("timeChallengeAllStop") === "true";
+        updateKeySettingsUI();
+        return;
+    }
+
+    try {
+        const profileRef = doc(db, "users", user.uid);
+        const profileSnapshot = await getDoc(profileRef);
+        const profile = profileSnapshot.exists() ? profileSnapshot.data() : {};
+
+        if (profile.keySettings) {
+            keyBindings = validateKeySettings(profile.keySettings);
+            allStopEnabled = profile.allStopEnabled === true;
+        } else {
+            // 해당 계정에 저장된 설정이 처음이면 이 브라우저의 설정을 계정에 옮깁니다.
+            keyBindings = loadKeySettings();
+            allStopEnabled = localStorage.getItem("timeChallengeAllStop") === "true";
+            await saveKeySettingsToAccount(user, profileRef);
+        }
+
+        localStorage.setItem(KEY_STORAGE_NAME, JSON.stringify(keyBindings));
+        localStorage.setItem("timeChallengeAllStop", String(allStopEnabled));
+        updateKeySettingsUI();
+    } catch (error) {
+        console.error("계정 키 설정을 불러오지 못했습니다.", error);
+        keySettingsMessage.textContent = "계정 설정을 불러오지 못했습니다. 브라우저 저장 설정을 사용합니다.";
+    }
+}
+
+async function saveKeySettingsToAccount(user = auth.currentUser, profileRef = null) {
+    if (!user) return;
+    try {
+        await setDoc(profileRef || doc(db, "users", user.uid), {
+            keySettings: keyBindings,
+            allStopEnabled,
+            keySettingsUpdatedAt: serverTimestamp()
+        }, { merge: true });
+    } catch (error) {
+        console.error("계정 키 설정 저장 실패:", error);
+        keySettingsMessage.textContent = "브라우저에는 저장했지만 계정 저장에 실패했습니다. Firestore 규칙을 확인해주세요.";
+    }
+}
+
+function saveKeySettings() {
+    localStorage.setItem(KEY_STORAGE_NAME, JSON.stringify(keyBindings));
+    localStorage.setItem("timeChallengeAllStop", String(allStopEnabled));
+    if (auth.currentUser) saveKeySettingsToAccount(auth.currentUser);
+}
+
+function getKeyLabel(code) {
+    if (code === "Space") return "Space";
+    if (code.startsWith("Key")) return code.slice(3);
+    if (code.startsWith("Digit")) return code.slice(5);
+    if (code.startsWith("Numpad")) return `Num ${code.slice(6)}`;
+    const labels = {
+        Enter: "Enter", Escape: "Esc", Tab: "Tab",
+        ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→",
+        Backspace: "Backspace", Delete: "Delete"
+    };
+    return labels[code] || code;
+}
+
+function updateKeySettingsUI() {
+    for (const [action, button] of Object.entries(keyDisplayButtons)) {
+        if (button) button.textContent = getKeyLabel(keyBindings[action]);
+    }
+    if (allStopMode) allStopMode.checked = allStopEnabled;
+}
+
+function openKeySettings() {
+    if (playing || !celebration.hidden) return;
+    if (!gradeModal.hidden || !historyModal.hidden || !leaderboardModal.hidden) return;
+
+    waitingForKeyAction = null;
+    document.querySelectorAll(".key-capture-btn").forEach(button => {
+        button.classList.remove("waiting");
+    });
+    keySettingsMessage.textContent = "변경할 기능을 선택한 뒤 원하는 키를 누르세요.";
+    updateKeySettingsUI();
+    keySettingsModal.hidden = false;
+}
+
+function closeKeySettings() {
+    waitingForKeyAction = null;
+    document.querySelectorAll(".key-capture-btn").forEach(button => {
+        button.classList.remove("waiting");
+    });
+    keySettingsModal.hidden = true;
+}
+
+function beginKeyCapture(action) {
+    if (!Object.prototype.hasOwnProperty.call(keyBindings, action)) return;
+    waitingForKeyAction = action;
+    document.querySelectorAll(".key-capture-btn").forEach(button => {
+        button.classList.toggle("waiting", button.dataset.keyAction === action);
+    });
+    keySettingsMessage.textContent = "지정할 키를 눌러주세요. 취소하려면 Esc를 누르세요.";
+}
+
+function isEditableTarget(target) {
+    if (!(target instanceof HTMLElement)) return false;
+    if (target === startBtn && playing) return false;
+    return target.isContentEditable ||
+        ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(target.tagName);
+}
+
+function handleKeySettingsCapture(event) {
+    if (!waitingForKeyAction) return false;
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (event.key === "Escape") {
+        waitingForKeyAction = null;
+        document.querySelectorAll(".key-capture-btn").forEach(button => {
+            button.classList.remove("waiting");
+        });
+        keySettingsMessage.textContent = "키 지정이 취소되었습니다.";
+        return true;
+    }
+
+    if (event.repeat || event.ctrlKey || event.altKey || event.metaKey ||
+        event.key === "Shift" || event.key === "Control" ||
+        event.key === "Alt" || event.key === "Meta" ||
+        event.key === " " && event.code !== "Space") {
+        keySettingsMessage.textContent = "일반 키를 눌러주세요. 조합 키는 사용할 수 없습니다.";
+        return true;
+    }
+
+    const code = event.code;
+    if (!code || code === "Unidentified") {
+        keySettingsMessage.textContent = "이 키는 지정할 수 없습니다. 다른 키를 눌러주세요.";
+        return true;
+    }
+
+    const duplicateAction = Object.keys(keyBindings).find(action =>
+        action !== waitingForKeyAction && keyBindings[action] === code
+    );
+
+    if (duplicateAction) {
+        const names = {
+            stop: "멈추기", ranking: "랭킹",
+            history: "최근 기록", settings: "키 설정", grade: "등급표"
+        };
+        keySettingsMessage.textContent =
+            `이미 '${names[duplicateAction]}'에 지정된 키입니다. 다른 키를 선택해주세요.`;
+        return true;
+    }
+
+    keyBindings[waitingForKeyAction] = code;
+    saveKeySettings();
+    waitingForKeyAction = null;
+    document.querySelectorAll(".key-capture-btn").forEach(button => {
+        button.classList.remove("waiting");
+    });
+    updateKeySettingsUI();
+    keySettingsMessage.textContent = "키 설정이 저장되었습니다.";
+    return true;
+}
+
+// 키 설정창 열기/닫기 및 키 지정 버튼 연결
+keySettingsBtn.addEventListener("click", openKeySettings);
+closeKeySettingsBtn.addEventListener("click", closeKeySettings);
+keySettingsModal.addEventListener("click", event => {
+    if (event.target === keySettingsModal) closeKeySettings();
+});
+
+document.querySelectorAll(".key-capture-btn").forEach(button => {
+    button.addEventListener("click", () => beginKeyCapture(button.dataset.keyAction));
+});
+
+allStopMode.addEventListener("change", () => {
+    allStopEnabled = allStopMode.checked;
+    saveKeySettings();
+    keySettingsMessage.textContent = allStopEnabled
+        ? "ALL 모드가 켜졌습니다."
+        : "ALL 모드가 꺼졌습니다.";
+});
+
+resetKeysBtn.addEventListener("click", () => {
+    keyBindings = { ...DEFAULT_KEYS };
+    allStopEnabled = false;
+    saveKeySettings();
+    updateKeySettingsUI();
+    waitingForKeyAction = null;
+    document.querySelectorAll(".key-capture-btn").forEach(button => {
+        button.classList.remove("waiting");
+    });
+    keySettingsMessage.textContent = "기본 키로 초기화했습니다.";
+});
+
+updateKeySettingsUI();
+
+// ========================================
 // 6. 게임 초기화
 // ========================================
 
@@ -247,6 +581,8 @@ function resetGame() {
 
     gradeModal.hidden = true;
     historyModal.hidden = true;
+    if (typeof leaderboardModal !== "undefined") leaderboardModal.hidden = true;
+    if (typeof keySettingsModal !== "undefined") keySettingsModal.hidden = true;
 }
 
 
@@ -323,39 +659,6 @@ historyModal.addEventListener("click", (event) => {
 });
 
 
-// R 키를 눌러 최근 기록 열기
-
-document.addEventListener("keydown", (event) => {
-
-    if (event.key.toLowerCase() !== "r") return;
-
-    if (event.repeat) return;
-
-    // 게임 중에는 기록을 열 수 없음
-    if (playing) return;
-
-    // 축하 화면이 표시 중이면 무시
-    if (!celebration.hidden) return;
-
-    // 다른 팝업이 열려 있으면 무시
-    if (!gradeModal.hidden || !historyModal.hidden) return;
-
-    // 입력창에 포커스가 있으면 무시
-    const activeElement = document.activeElement;
-
-    if (
-        activeElement &&
-        ["INPUT", "TEXTAREA", "SELECT"].includes(activeElement.tagName)
-    ) {
-        return;
-    }
-
-    event.preventDefault();
-
-    openHistory();
-});
-
-
 // ESC 키로 팝업 닫기
 
 document.addEventListener("keydown", (event) => {
@@ -364,6 +667,8 @@ document.addEventListener("keydown", (event) => {
 
         gradeModal.hidden = true;
         historyModal.hidden = true;
+        leaderboardModal.hidden = true;
+        if (!keySettingsModal.hidden) closeKeySettings();
     }
 });
 
@@ -474,28 +779,6 @@ function updateTimer() {
 
 
 // ========================================
-// 12. SPACE 키로 게임 종료
-// ========================================
-
-document.addEventListener("keydown", (event) => {
-
-    if (event.code !== "Space") return;
-
-    // 게임 중이 아닐 때는 무시
-    if (!playing) return;
-
-    // 스페이스바로 페이지가 스크롤되는 현상 방지
-    event.preventDefault();
-
-    // 키를 누르고 있을 때 반복 실행 방지
-    if (event.repeat) return;
-
-    // 게임 정지
-    stopGame();
-});
-
-
-// ========================================
 // 13. 등급 판정
 // ========================================
 
@@ -570,6 +853,8 @@ function finishGame(inputTime, error) {
         grade: grade.name
     });
 
+    // 로그인한 사용자만 온라인 랭킹에 기록 등록
+    submitOnlineScore(score, errorMs);
 
     // PERFECT인 경우
     if (grade.name === "PERFECT") {
@@ -796,51 +1081,80 @@ retryBtn.addEventListener("click", resetGame);
 
 
 // ========================================
-// 18. Enter 키 처리
-// ========================================
-
-// Enter 키를 누르면 첫 게임 시작 또는 다시 도전
-
-document.addEventListener("keydown", (event) => {
-
-    if (event.key !== "Enter") return;
-
-    // 키를 누르고 있는 동안 반복 실행 방지
-    if (event.repeat) return;
-
-    // 게임이 진행 중이면 무시
-    if (playing) return;
-
-    // 등급표나 최근 기록이 열려 있으면 무시
-    if (!gradeModal.hidden || !historyModal.hidden) return;
-
-    // PERFECT 축하 화면이 열려 있으면 무시
-    if (!celebration.hidden) return;
-
-    // Enter의 기본 동작 방지
-    event.preventDefault();
-
-    // 결과가 없는 첫 시작 상태
-    if (retryBtn.hidden) {
-
-        startGame();
-
-        return;
-    }
-
-    // 결과가 있는 경우 초기화 후 다시 시작
-    resetGame();
-
-    startGame();
-});
-
-
-// ========================================
 // 19. 상단 다시하기 버튼
 // ========================================
 
 resetBtn.addEventListener("click", resetGame);
 
+
+// ========================================
+// 19-1. 키보드 단축키
+// ========================================
+
+document.addEventListener("keydown", event => {
+    // 키 설정에서 키를 입력하는 중이면 단축키 대신 키 지정 처리
+    if (!keySettingsModal.hidden && handleKeySettingsCapture(event)) return;
+
+    // 입력창이나 버튼을 조작하는 중에는 게임 단축키를 실행하지 않음
+    if (isEditableTarget(event.target)) return;
+
+    // 조합 키, 반복 입력은 단축키로 처리하지 않음
+    if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+
+    // 모달이 열려 있을 때는 게임 단축키를 실행하지 않음
+    const anyModalOpen = !gradeModal.hidden || !historyModal.hidden ||
+        !leaderboardModal.hidden || !keySettingsModal.hidden;
+    if (anyModalOpen) return;
+
+    // 설정된 기능 키
+    if (event.code === keyBindings.settings) {
+        event.preventDefault();
+        openKeySettings();
+        return;
+    }
+
+    if (event.code === keyBindings.grade) {
+        event.preventDefault();
+        if (!playing && celebration.hidden) gradeTableBtn.click();
+        return;
+    }
+
+    if (event.code === keyBindings.ranking) {
+        event.preventDefault();
+        if (!playing && celebration.hidden) leaderboardBtn.click();
+        return;
+    }
+
+    if (event.code === keyBindings.history) {
+        event.preventDefault();
+        openHistory();
+        return;
+    }
+
+    // 게임이 진행 중일 때만 멈추기 키 작동
+    if (playing) {
+        if (event.code === keyBindings.stop) {
+            event.preventDefault();
+            stopGame();
+            return;
+        }
+
+        // ALL 모드: 다른 기능에 할당되지 않은 키는 멈추기로 처리
+        if (allStopEnabled && event.code && event.code !== "Escape" &&
+            (event.key.length === 1 || event.code === "Space")) {
+            const assignedOtherKeys = [
+                keyBindings.ranking,
+                keyBindings.history,
+                keyBindings.settings,
+                keyBindings.grade
+            ];
+            if (!assignedOtherKeys.includes(event.code)) {
+                event.preventDefault();
+                stopGame();
+            }
+        }
+    }
+});
 
 // ========================================
 // 20. 페이지 최초 실행

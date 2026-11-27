@@ -1,0 +1,43 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 닉네임은 랭킹 표시를 위해 누구나 읽을 수 있고, 본인만 생성·수정할 수 있습니다.
+    match /users/{userId} {
+      allow read: if true;
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly([
+          'nickname', 'updatedAt', 'keySettings',
+          'allStopEnabled', 'keySettingsUpdatedAt'
+        ])
+        && (!('nickname' in request.resource.data)
+          || (request.resource.data.nickname is string
+            && request.resource.data.nickname.size() >= 2
+            && request.resource.data.nickname.size() <= 12))
+        && (!('keySettings' in request.resource.data)
+          || request.resource.data.keySettings is map)
+        && (!('allStopEnabled' in request.resource.data)
+          || request.resource.data.allStopEnabled is bool);
+      allow delete: if false;
+    }
+
+    // 랭킹은 공개 읽기, 점수 등록은 로그인한 본인 계정만 허용합니다.
+    match /scores/{scoreId} {
+      allow read: if true;
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['uid', 'nickname', 'score', 'errorMs', 'achievedAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.nickname is string
+        && request.resource.data.nickname.size() >= 2
+        && request.resource.data.nickname.size() <= 12
+        && request.resource.data.score is int
+        && request.resource.data.score >= 0
+        && request.resource.data.score <= 1000
+        && request.resource.data.errorMs is int
+        && request.resource.data.errorMs >= 0
+        && request.resource.data.errorMs <= 3600000
+        && request.resource.data.achievedAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

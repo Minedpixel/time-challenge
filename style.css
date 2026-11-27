@@ -461,3 +461,43 @@ h1 {
         padding: 10px 5px;
     }
 }
+
+/* 온라인 랭킹과 키 설정 */
+.leaderboard-content { max-width: 620px; }
+.account-row, .nickname-area { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+.account-row span { flex:1; text-align:left; color:#cbd5e1; font-size:13px; }
+.small-action { padding:8px 12px; background:#475569; font-size:12px; }
+.small-action:hover { background:#64748b; }
+.nickname-area input { flex:1; min-width:130px; padding:9px; border:1px solid #475569; border-radius:7px; background:#0f172a; color:white; }
+.leaderboard-note { margin:10px 0 15px; color:#94a3b8; font-size:12px; line-height:1.6; text-align:left; }
+.leaderboard-tabs { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin:15px 0 10px; }
+.leaderboard-tabs button { padding:9px 5px; background:#334155; font-size:13px; }
+.leaderboard-tabs button.active { background:#2563eb; }
+.leaderboard-period { margin:8px 0; color:#cbd5e1; font-size:12px; }
+.leaderboard-table th, .leaderboard-table td { padding:12px 6px; }
+.leaderboard-table tbody tr:first-child td:first-child { color:#facc15; font-weight:bold; }
+.refresh-button { margin-top:14px; width:100%; }
+.key-settings-content { max-width:460px; }
+.key-setting-row { display:flex; align-items:center; justify-content:space-between; gap:15px; padding:12px 0; border-bottom:1px solid #334155; color:#e2e8f0; }
+.key-capture-btn { min-width:90px; padding:9px 14px; background:#2563eb; font-weight:bold; }
+.all-mode-label { display:flex; align-items:flex-start; gap:9px; margin:18px 0 8px; color:#facc15; font-size:13px; line-height:1.5; text-align:left; }
+.all-mode-label input { margin-top:3px; }
+@media (max-width:520px) {
+    .top-bar { gap:6px; align-items:flex-start; }
+    .right-buttons { gap:4px; flex-wrap:wrap; justify-content:flex-end; }
+    .history-btn, .reset-btn { padding:8px 9px; font-size:11px; }
+    .leaderboard-content { padding:17px; }
+}
+
+
+/* 키 설정에서 입력 대기 중인 버튼 */
+.key-capture-btn.waiting {
+    background: #d97706;
+    outline: 2px solid #fbbf24;
+    animation: key-pulse 0.8s ease-in-out infinite alternate;
+}
+
+@keyframes key-pulse {
+    from { opacity: 1; }
+    to { opacity: 0.65; }
+}
